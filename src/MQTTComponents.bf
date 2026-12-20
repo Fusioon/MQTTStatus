@@ -74,6 +74,7 @@ abstract class MQTTPublishComponent : MQTTComponent
 	const int MAX_RETRIES = 4;
 
 	protected volatile bool _isDirty;
+	protected volatile bool _hasValue;
 	protected int32 _remainingRetries;
 	protected append Monitor _monitor;
 
@@ -89,6 +90,18 @@ abstract class MQTTPublishComponent : MQTTComponent
 	{
 		_remainingRetries = MAX_RETRIES;
 		_isDirty = true;
+	}
+
+	/// Marks the component dirty so its last known value is published again,
+	/// e.g. after a reconnect. Does nothing if no value was ever assigned.
+	/// Returns true if the component was marked dirty.
+	public bool MarkDirtyIfHasValue()
+	{
+		if (!_hasValue)
+			return false;
+
+		MarkDirty();
+		return true;
 	}
 
 	protected Result<void> CheckSendMessageResult(MQTTHandler mqtt, Result<MQTTHandler.DeliveryToken> result)
@@ -238,10 +251,11 @@ class MQTTNumber<T> : MQTTPublishComponent
 		{
 			using (_monitor.Enter())
 			{
-				if (_value == value)
+				if (_hasValue && _value == value)
 					return;
 
 				_value = _hasMinMax ? Math.Clamp(value, _min, _max) : value;
+				_hasValue = true;
 				MarkDirty();
 			}
 		}
@@ -407,12 +421,13 @@ class MQTTSensor : MQTTPublishComponent
 		get => _value;
 		set
 		{
-			if (_value == value)
-				return;
-
 			using (_monitor.Enter())
 			{
+				if (_hasValue && _value == value)
+					return;
+
 				_value.Set(value);
+				_hasValue = true;
 				MarkDirty();
 			}
 		}

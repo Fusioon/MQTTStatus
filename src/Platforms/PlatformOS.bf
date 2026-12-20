@@ -32,6 +32,15 @@ enum EServiceOptions
 
 abstract class PlatformOS
 {
+	const String HA_STATUS_TOPIC = "homeassistant/status";
+	const String HA_STATUS_ONLINE = "online";
+
+	// Device availability. The payloads are Home Assistant's defaults, so the
+	// discovery config only needs the topic.
+	const String AVAILABILITY_TOPIC = "@{CLIENT_ID}/availability";
+	const String AVAILABILITY_ONLINE = "online";
+	const String AVAILABILITY_OFFLINE = "offline";
+
 	const String DISCOVERY_TOPIC = "homeassistant/device/@{CLIENT_ID}/config";
 	const String DISCOVERY_PAYLOAD =
 """
@@ -69,6 +78,7 @@ abstract class PlatformOS
 		String keyName = scope .();
 		String topic = scope .();
 		String uniqueId = scope .();
+		let availabilityTopic = FormatPayloadsString(.. scope .(AVAILABILITY_TOPIC), cfg, null);
 
 		System.IO.StringStream ss = scope .(buffer, .Reference);
 		JSONWriter writer = scope .(ss);
@@ -92,6 +102,7 @@ abstract class PlatformOS
 				writer.WriteValueStr("name", name);
 				writer.WriteValueStr("p", comp.Kind);
 				writer.WriteValueStr("unique_id", uniqueId);
+				writer.WriteValueStr("availability_topic", availabilityTopic);
 
 				comp.WriteDiscoveryPayload(writer);
 			}
@@ -115,6 +126,7 @@ abstract class PlatformOS
 	append Monitor _dirtyComponentMonitor;
 
 	volatile bool _running;
+	volatile bool _haBirthReceived;
 
 	Config _cfg;
 	public void AssignConfig(Config cfg) => _cfg = cfg;
@@ -163,6 +175,51 @@ abstract class PlatformOS
 		}
 	}
 
+	static void PublishDiscovery(MQTTHandler mqtt, StringView topic, StringView payload)
+	{
+		// Retained, so Home Assistant receives the config whenever it subscribes,
+		// even if it (re)connects to the broker after we published it.
+		switch (mqtt.SendMessage(topic, payload, retained: true))
+		{
+		case .Ok(let token):
+			{
+				if (mqtt.WaitToken(token, .FromSeconds(2)))
+					Log.Success("MQTT Discovery sent and received.");
+				else
+					Log.Error("MQTT Discovery was not acknowledged by the broker");
+			}
+		case .Err:
+			Log.Error("Failed to send discovery message");
+		}
+	}
+
+	static void PublishAvailability(MQTTHandler mqtt, StringView topic, bool online)
+	{
+		let payload = online ? AVAILABILITY_ONLINE : AVAILABILITY_OFFLINE;
+		switch (mqtt.SendMessage(topic, payload, retained: true))
+		{
+		case .Ok(let token):
+			{
+				if (!mqtt.WaitToken(token, .FromSeconds(2)))
+					Log.Error(scope $"Availability '{payload}' was not acknowledged by the broker");
+			}
+		case .Err:
+			Log.Error(scope $"Failed to send availability '{payload}'");
+		}
+	}
+
+	void RepublishComponentStates()
+	{
+		for (let comp in _mqttComponents)
+		{
+			if (let publishComp = comp as MQTTPublishComponent)
+			{
+				if (publishComp.MarkDirtyIfHasValue())
+					MarkComponentDirty(publishComp);
+			}
+		}
+	}
+
 	protected virtual Result<void> Run()
 	{
 		Runtime.Assert(!_running);
@@ -196,6 +253,11 @@ abstract class PlatformOS
 			return .Err;
 		}
 		Log.Success("MQTT Initialized");
+
+		// If the connection dies without a clean disconnect (crash, power loss, network),
+		// the broker publishes "offline" for us and Home Assistant marks the device unavailable.
+		let availabilityTopic = FormatPayloadsString(.. scope .(AVAILABILITY_TOPIC), _cfg, null);
+		mqtt.SetWill(availabilityTopic, AVAILABILITY_OFFLINE);
 
 
 		IPCManager?.Init().IgnoreError();
@@ -239,23 +301,13 @@ abstract class PlatformOS
 		String componentsString = scope .();
 		GenerateComponentsString(componentsString, _cfg, _mqttComponents);
 
-		mqtt.onConnect.Add(new [?]() => {
+		let discoveryTopic = FormatPayloadsString(.. scope .(DISCOVERY_TOPIC), _cfg, null);
+		let discoveryPayload = FormatPayloadsString(.. scope .(DISCOVERY_PAYLOAD), _cfg, componentsString);
 
-			defer
-			{
-				SendEvent(.PowerOn);
-				QueryMonitorState();
-				QueryUserState();
-
-				for (let (topic, _) in _mqttTopicSubComponents)
-				{
-					if (mqtt.SubscribeTopic(topic) case .Err)
-					{
-						Log.Error(scope $"Failed to subscribe to topic '{topic}'");
-					}
-				}
-			}
-
+		// Build the topic -> components map once. It must not be rebuilt on every
+		// (re)connect, otherwise components get registered multiple times and
+		// receive each command once per reconnect.
+		{
 			MQTTComponent.SubscribeTopicDelegate subscribe = scope (component, topic) => {
 
 				if (_mqttTopicSubComponents.TryAddAlt(topic, let keyPtr, let valPtr))
@@ -263,33 +315,43 @@ abstract class PlatformOS
 					*keyPtr = new String(topic);
 					*valPtr = new .();
 				}
-				
-				(*valPtr).Add(component);
+
+				if ((*valPtr).IndexOf(component) == -1)
+					(*valPtr).Add(component);
 			};
 			for (let comp in _mqttComponents)
 			{
 				comp.SubscribeTopic(subscribe);
 			}
+		}
 
-			let topicString = FormatPayloadsString(.. scope .(DISCOVERY_TOPIC), _cfg, null);
-			let payloadString = FormatPayloadsString(.. scope .(DISCOVERY_PAYLOAD), _cfg, componentsString);
+		mqtt.onConnect.Add(new [?]() => {
 
-			switch (mqtt.SendMessage(topicString, payloadString))
+			// The session is clean on every connect, so subscriptions have to be renewed.
+			for (let (topic, _) in _mqttTopicSubComponents)
 			{
-			case .Ok(let token):
+				if (mqtt.SubscribeTopic(topic) case .Err)
 				{
-					if (mqtt.WaitToken(token, .FromSeconds(2)))
-					{
-						Log.Success("MQTT Discovery sent and received.");
-						break;
-					}
-					
-				}
-			case .Err:
-				{
-					Log.Error($"Failed to send discovery message");
+					Log.Error(scope $"Failed to subscribe to topic '{topic}'");
 				}
 			}
+
+			// Home Assistant publishes its birth message here when it (re)connects to the broker.
+			if (mqtt.SubscribeTopic(HA_STATUS_TOPIC) case .Err)
+			{
+				Log.Error(scope $"Failed to subscribe to topic '{HA_STATUS_TOPIC}'");
+			}
+
+			PublishDiscovery(mqtt, discoveryTopic, discoveryPayload);
+			PublishAvailability(mqtt, availabilityTopic, true);
+
+			// The broker may have lost every message (e.g. after a restart), so publish
+			// the current state again even if it did not change while we were offline.
+			RepublishComponentStates();
+
+			SendEvent(.PowerOn);
+			QueryMonitorState();
+			QueryUserState();
 		});
 
 		mqtt.onConnectionLost.Add(new (reason) => {
@@ -299,6 +361,20 @@ abstract class PlatformOS
 		mqtt.onMessageReceived.Add(new (topic, msg) => {
 
 			Log.Trace(scope $"[MQTT] Message received on topic '{topic}' payload length: {msg.payloadlen}");
+
+			if (topic == HA_STATUS_TOPIC)
+			{
+				let payload = StringView((char8*)msg.payload, msg.payloadlen);
+				if (payload == HA_STATUS_ONLINE)
+				{
+					// Runs on the MQTT client thread, which also delivers the publish
+					// acknowledgements, so the actual resend happens on the main loop.
+					Log.Info("Home Assistant came online, will resend discovery and state");
+					_haBirthReceived = true;
+				}
+				return;
+			}
+
 			if (!_mqttTopicSubComponents.TryGetValueAlt(topic, let components))
 				return;
 
@@ -407,6 +483,14 @@ abstract class PlatformOS
 
 			if (mqtt.IsConnected)
 			{
+				if (_haBirthReceived)
+				{
+					_haBirthReceived = false;
+					PublishDiscovery(mqtt, discoveryTopic, discoveryPayload);
+					PublishAvailability(mqtt, availabilityTopic, true);
+					RepublishComponentStates();
+				}
+
 				HANDLE_DIRTY_COMPONENTS:
 				while (true)
 				{
@@ -445,6 +529,10 @@ abstract class PlatformOS
 
 			lastUpdate = !_running;
 		}
+
+		// A clean disconnect does not trigger the will message, so announce it ourselves.
+		if (mqtt.IsConnected)
+			PublishAvailability(mqtt, availabilityTopic, false);
 
 		return .Ok;
 	}

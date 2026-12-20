@@ -68,6 +68,11 @@ class Program
 
 			Path.Combine(tempPathBuffer, "logs");
 
+			if (Directory.CreateDirectory(tempPathBuffer) case .Err(let dirErr) && dirErr != .AlreadyExists)
+			{
+				Log.Error(scope $"Failed to create logs directory '{tempPathBuffer}' ({dirErr})");
+			}
+
 			prevLogPath.Set(tempPathBuffer);
 
 			let logsDirPathLength = tempPathBuffer.Length;

@@ -65,6 +65,10 @@ class MQTTHandler
 
 	MQTTClient_connectOptions _connOpts;
 
+	MQTTClient_willOptions _willOpts;
+	append String _willTopic;
+	append String _willMessage;
+
 	public Event<MessageReceivedDelegate> onMessageReceived ~ _.Dispose();
 	public Event<ConnectionLostDelegate> onConnectionLost ~ _.Dispose();
 	public Event<ConnectDelegate> onConnect ~ _.Dispose();
@@ -218,6 +222,26 @@ class MQTTHandler
 		return .Ok;
 	}
 
+	/// Sets the "last will" message the broker publishes when this client disconnects
+	/// without a clean DISCONNECT (crash, power loss, network failure).
+	/// Must be called after Init and before the first Connect.
+	public void SetWill(StringView topic, StringView message, int32 qos = 1, bool retained = true)
+	{
+		_willTopic.Set(topic);
+		_willMessage.Set(message);
+
+		_willOpts = .() {
+			struct_id = "MQTW",
+			struct_version = 0,
+			topicName = _willTopic.CStr(),
+			message = _willMessage.CStr(),
+			retained = retained ? 1 : 0,
+			qos = qos
+		};
+
+		_connOpts.will = &_willOpts;
+	}
+
 	public Result<void, EConnectError> Connect()
 	{
 		let rc = MQTTClient_connect(_client, &_connOpts);
@@ -237,14 +261,26 @@ class MQTTHandler
 			_connectionRetryTimer -= (.)dt;
 			if (_connectionRetryTimer <= 0)
 			{
+				if (_retryTime <= 0)
+					_retryTime = cfg.RetryDelayStart;
+
 				_connectionRetryCount++;
-				_retryTime = Math.Min(_retryTime * (int64)cfg.RetryDelayMult, cfg.RetryDelayMax);
 				if (Connect() case .Ok)
 				{
+					if (_connectionRetryCount > 1)
+						Log.Success(scope $"MQTT reconnected after {_connectionRetryCount} attempts");
+
 					_connectionRetryCount = 0;
 					_retryTime = cfg.RetryDelayStart;
 					if (onConnect.HasListeners)
 						onConnect();
+				}
+				else
+				{
+					// Wait before the next attempt and grow the delay (exponential backoff).
+					_connectionRetryTimer = _retryTime;
+					Log.Warning(scope $"MQTT connect attempt {_connectionRetryCount} failed, retrying in {_retryTime} ms");
+					_retryTime = Math.Min((int64)(_retryTime * (double)cfg.RetryDelayMult), (int64)cfg.RetryDelayMax);
 				}
 
 				MQTTClient_yield();
