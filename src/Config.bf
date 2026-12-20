@@ -105,7 +105,7 @@ class Config
 		{
 		case .Err(let err):
 			{
-				Log.Error(scope $"[TOML] Failed to read file ({err}).");
+				Log.Error(scope $"[TOML] Failed to read config file ({err}).");
 				switch (err)
 				{
 				case .UnexpectedToken, .ParseError:

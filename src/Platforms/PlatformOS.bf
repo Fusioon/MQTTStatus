@@ -119,6 +119,8 @@ abstract class PlatformOS
 	Config _cfg;
 	public void AssignConfig(Config cfg) => _cfg = cfg;
 
+	public abstract IpcServerBase IPCManager { get; }
+
 	public abstract void Update(double deltaTime);
 
 	public abstract Result<void> Install();
@@ -195,32 +197,35 @@ abstract class PlatformOS
 		}
 		Log.Success("MQTT Initialized");
 
+
+		IPCManager?.Init().IgnoreError();
+
 		_monitorState = AddComponent(.. new MQTTSensor("Monitor State"));
 		_loginState = AddComponent(.. new MQTTSensor("Current User"));
 		_powerState = AddComponent(.. new MQTTSensor("System State"));
 
 		let minitorOffBtn = AddComponent(.. new MQTTButton("Monitor Powersave"));
-		minitorOffBtn.onReceive.Add(new (data) => { TrySilent!(HandleClientCommand(.MonitorPowersave)); });
+		minitorOffBtn.onReceive.Add(new (data) => { TrySilent!(SendClientCommand(.MonitorPowersave)); });
 
 		let locKWorkstation = AddComponent(.. new MQTTButton("Lock Workstation"));
-		locKWorkstation.onReceive.Add(new (data) => { TrySilent!(HandleClientCommand(.LockWorkstation)); });
+		locKWorkstation.onReceive.Add(new (data) => { TrySilent!(SendClientCommand(.LockWorkstation)); });
 
 		let mediaStop = AddComponent(.. new MQTTButton("Media Stop"));
-		mediaStop.onReceive.Add(new (data) => { TrySilent!(HandleClientCommand(.MediaStop)); });
+		mediaStop.onReceive.Add(new (data) => { TrySilent!(SendClientCommand(.MediaStop)); });
 
 		let mediaNext = AddComponent(.. new MQTTButton("Media Prev"));
-		mediaNext.onReceive.Add(new (data) => { TrySilent!(HandleClientCommand(.MediaPrev)); });
+		mediaNext.onReceive.Add(new (data) => { TrySilent!(SendClientCommand(.MediaPrev)); });
 
 		let mediaPrev = AddComponent(.. new MQTTButton("Media Next"));
-		mediaPrev.onReceive.Add(new (data) => { TrySilent!(HandleClientCommand(.MediaNext)); });
+		mediaPrev.onReceive.Add(new (data) => { TrySilent!(SendClientCommand(.MediaNext)); });
 
 		let audioMuteToggle = AddComponent(.. new MQTTButton("Toggle Mute"));
-		audioMuteToggle.onReceive.Add(new (data) => { TrySilent!(HandleClientCommand(.AudioMute)); });
+		audioMuteToggle.onReceive.Add(new (data) => { TrySilent!(SendClientCommand(.AudioMute)); });
 
 		_audioVolume = AddComponent(.. new MQTTNumber<uint32>("Volume"));
 		_audioVolume.SetMinMax(0, 100);
 		_audioVolume.onValueChangeRequest.Add(new (newValue) => {
-			TrySilent!(HandleClientCommand(.AudioSetVolume(newValue)));
+			TrySilent!(SendClientCommand(.AudioSetVolume(newValue)));
 		});
 
 		let deviceNotification = AddComponent(.. new MQTTNotify("Notifications"));
@@ -228,13 +233,12 @@ abstract class PlatformOS
 			let text = new:ScopedAlloc! String(data.Length + 4);
 			System.Text.Encoding.UTF8.DecodeToUTF8(data, text).IgnoreError();
 			text.Replace("\n", "\\\n");
-			TrySilent!(HandleClientCommand(.Notification(default, text)));
+			TrySilent!(SendClientCommand(.Notification(default, text)));
 		});
 
 		String componentsString = scope .();
 		GenerateComponentsString(componentsString, _cfg, _mqttComponents);
 
-		bool? failedDiscovery = null;
 		mqtt.onConnect.Add(new [?]() => {
 
 			defer
@@ -250,11 +254,6 @@ abstract class PlatformOS
 						Log.Error(scope $"Failed to subscribe to topic '{topic}'");
 					}
 				}
-			}
-
-			if (failedDiscovery != null)
-			{
-				return;
 			}
 
 			MQTTComponent.SubscribeTopicDelegate subscribe = scope (component, topic) => {
@@ -282,16 +281,13 @@ abstract class PlatformOS
 					if (mqtt.WaitToken(token, .FromSeconds(2)))
 					{
 						Log.Success("MQTT Discovery sent and received.");
-						failedDiscovery = false;
 						break;
 					}
 					
-					failedDiscovery = null;
 				}
 			case .Err:
 				{
 					Log.Error($"Failed to send discovery message");
-					failedDiscovery = true;
 				}
 			}
 		});
@@ -386,6 +382,27 @@ abstract class PlatformOS
 
 			Update(deltaTime);
 
+			if (let ipcManager = IPCManager)
+			{
+				ipcManager.ReadWait(.FromMilliseconds(100)).IgnoreError();
+				String msg;
+				while((msg = ipcManager.PopMessage()) != null)
+				{
+					defer delete msg;
+					if (eServerCommand.TryParseFromMessage(msg) not case .Ok(let cmd))
+					{
+						Log.Warning(scope $"Unhandled IPC message:\n------\n{msg}\n------");
+						continue;
+					}
+					
+					HandleServerCommand(cmd).IgnoreError();
+				}
+			}
+			else
+			{
+				Thread.Sleep(200);
+			}	 
+
 			mqtt.Update(deltaTime, _cfg);
 
 			if (mqtt.IsConnected)
@@ -432,7 +449,13 @@ abstract class PlatformOS
 		return .Ok;
 	}
 
-	public abstract Result<void> HandleClientCommand(eClientCommand cmd);
+	public virtual Result<void> SendClientCommand(eClientCommand cmd)
+	{
+		if (let ipcManager = IPCManager)
+			return ipcManager.Send(cmd);
+
+		return .Err;
+	}
 
 	public virtual Result<void> HandleServerCommand(eServerCommand cmd)
 	{
@@ -443,6 +466,10 @@ abstract class PlatformOS
 				_audioVolume.Value = volume;
 				MarkComponentDirty(_audioVolume);
 				return .Ok;
+			}
+		case .MonitorState(let on):
+			{
+				onEvent(.MonitorPower(on));
 			}
 		}
 		#unwarn

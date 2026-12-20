@@ -1,27 +1,56 @@
 FileVersion = 1
-Dependencies = {corlib = "*", MQTTCommon = "*"}
 
 [Project]
 Name = "MQTTCompanion"
 TargetType = "BeefGUIApplication"
 StartupObject = "MQTTCompanion.Program"
 
+[Dependencies]
+corlib = "*"
+MQTTCommon = "*"
+
 [Configs.Debug.Win64]
 TargetDirectory = "$(WorkspaceDir)/../dist"
 TargetName = "$(ProjectName)_d"
 LibPaths = ["runtimeobject.lib", "Ole32.lib", "User32.lib", "Advapi32.lib", "uuid.lib"]
 
+[Configs.Debug.Linux32]
+TargetDirectory = "$(WorkspaceDir)/../dist/linux32"
+
+[Configs.Debug.Linux64]
+TargetDirectory = "$(WorkspaceDir)/../dist/linux64"
+TargetName = "$(ProjectName)_d"
+DebugCommandArguments = "--ipc-path /var/run/MQTTStatus/"
+
 [Configs.Release.Win64]
 TargetDirectory = "$(WorkspaceDir)/../dist"
 LibPaths = ["runtimeobject.lib", "Ole32.lib", "User32.lib", "Advapi32.lib", "uuid.lib"]
+
+[Configs.Release.Linux32]
+TargetDirectory = "$(WorkspaceDir)/../dist/linux32"
+
+[Configs.Release.Linux64]
+TargetDirectory = "$(WorkspaceDir)/../dist/linux64"
 
 [Configs.Paranoid.Win64]
 TargetDirectory = "$(WorkspaceDir)/dist"
 LibPaths = ["runtimeobject.lib", "Ole32.lib", "User32.lib", "Advapi32.lib", "uuid.lib"]
 
+[Configs.Paranoid.Linux32]
+TargetDirectory = "$(WorkspaceDir)/../dist/linux32"
+
+[Configs.Paranoid.Linux64]
+TargetDirectory = "$(WorkspaceDir)/../dist/linux64"
+
 [Configs.Test.Win64]
 TargetDirectory = "$(WorkspaceDir)/dist"
 LibPaths = ["runtimeobject.lib", "Ole32.lib", "User32.lib", "Advapi32.lib", "uuid.lib"]
+
+[Configs.Test.Linux32]
+TargetDirectory = "$(WorkspaceDir)/../dist/linux32"
+
+[Configs.Test.Linux64]
+TargetDirectory = "$(WorkspaceDir)/../dist/linux64"
 
 [[ProjectFolder.Items]]
 Type = "Folder"

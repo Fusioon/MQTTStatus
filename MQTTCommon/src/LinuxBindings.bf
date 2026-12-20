@@ -7,6 +7,8 @@ namespace MQTTCommon.Linux;
 
 static class PulseAudio
 {
+	const String LIB_NAME = "libpulse.so";
+
 	public static bool IsAvailable { get; private set; } = true;
 	
 	public static this()
@@ -20,7 +22,7 @@ static class PulseAudio
 		{
 			if (var loadLibaryError = error as Runtime.LoadSharedLibraryError)
 			{
-				if (loadLibaryError.mPath == "libpulse.so")
+				if (loadLibaryError.mPath == LIB_NAME)
 				{
 					IsAvailable = false;
 					return .Ignore;
@@ -257,58 +259,58 @@ static class PulseAudio
 		Suspended = 2 
 	}
 
-	[Import("libpulse.so"), LinkName("pa_mainloop_new")]
+	[Import(LIB_NAME), LinkName("pa_mainloop_new")]
 	public static extern pa_mainloop* MainLoopNew();
 
-	[Import("libpulse.so"), LinkName("pa_mainloop_get_api")]
+	[Import(LIB_NAME), LinkName("pa_mainloop_get_api")]
 	public static extern pa_mainloop_api* MainLoopGetApi(pa_mainloop* mainloop);
 
-	[Import("libpulse.so"), LinkName("pa_context_new")]
+	[Import(LIB_NAME), LinkName("pa_context_new")]
 	public static extern pa_context* ContextNew(pa_mainloop_api* api, c_char* name);
 
-	[Import("libpulse.so"), LinkName("pa_context_disconnect")]
+	[Import(LIB_NAME), LinkName("pa_context_disconnect")]
 	public static extern void ContextDisconnect(pa_context* context);
 
-	[Import("libpulse.so"), LinkName("pa_context_unref")]
+	[Import(LIB_NAME), LinkName("pa_context_unref")]
 	public static extern void ContextUnref(pa_context* context);
 
-	[Import("libpulse.so"), LinkName("pa_mainloop_free")]
+	[Import(LIB_NAME), LinkName("pa_mainloop_free")]
 	public static extern void MainLoopFree(pa_mainloop* mainloop);
 
-	[Import("libpulse.so"), LinkName("pa_mainloop_iterate")]
+	[Import(LIB_NAME), LinkName("pa_mainloop_iterate")]
 	public static extern c_int MainLoopIterate(pa_mainloop* mainloop, c_int block, out c_int retval);
 
-	[Import("libpulse.so"), LinkName("pa_context_set_state_callback")]
+	[Import(LIB_NAME), LinkName("pa_context_set_state_callback")]
 	public static extern void ContextSetStateCallback(pa_context* context, function void(pa_context* context, void* userdata) cb, void* userdata);
 
-	[Import("libpulse.so"), LinkName("pa_context_connect")]
+	[Import(LIB_NAME), LinkName("pa_context_connect")]
 	public static extern void ContextConnect(pa_context* context, c_char* server, ContextFlags flags, pa_spawn_api* api);
 
-	[Import("libpulse.so"), LinkName("pa_context_get_state")]
+	[Import(LIB_NAME), LinkName("pa_context_get_state")]
 	public static extern ContextState ContextGetState(pa_context* context);
 
-	[Import("libpulse.so"), LinkName("pa_context_set_subscribe_callback")]
+	[Import(LIB_NAME), LinkName("pa_context_set_subscribe_callback")]
 	public static extern void ContextSetSubscribeCallback(pa_context* context, function void(pa_context* context, SubscriptionEventType t, uint32 idx, void* userdata) cb, void* userdata);
 
-	[Import("libpulse.so"), LinkName("pa_context_subscribe")]
+	[Import(LIB_NAME), LinkName("pa_context_subscribe")]
 	public static extern pa_operation* ContextSetSubscribeCallback(pa_context* context, SubscriptionMask m, function void(pa_context context, SubscriptionEventType t, uint32 idx, void* userdata) cb, void* userdata);
 
-	[Import("libpulse.so"), LinkName("pa_context_get_sink_info_by_index")]
+	[Import(LIB_NAME), LinkName("pa_context_get_sink_info_by_index")]
 	public static extern pa_operation* ContextGetSinkInfoByIndex(pa_context* context, uint32 idx, function void(pa_context context, pa_sink_info* i, c_int eol, void* userdata) cb, void* userdata);
 
-	[Import("libpulse.so"), LinkName("pa_context_get_sink_info_by_name")]
+	[Import(LIB_NAME), LinkName("pa_context_get_sink_info_by_name")]
 	public static extern pa_operation* ContextGetSinkInfoByName(pa_context* context, c_char* name, function void(pa_context context, pa_sink_info* i, c_int eol, void* userdata) cb, void* userdata);
 
-	[Import("libpulse.so"), LinkName("pa_operation_unref")]
+	[Import(LIB_NAME), LinkName("pa_operation_unref")]
 	public static extern void OperationUnref(pa_operation* operation);
 
-	[Import("libpulse.so"), LinkName("pa_cvolume_avg")]
+	[Import(LIB_NAME), LinkName("pa_cvolume_avg")]
 	public static extern pa_volume_t CVolumeAvg(pa_cvolume* a);
 
-	[Import("libpulse.so"), LinkName("pa_cvolume_set")]
+	[Import(LIB_NAME), LinkName("pa_cvolume_set")]
 	public static extern pa_volume_t CVolumeSet(pa_cvolume* a, c_uint channels, pa_volume_t v);
 
-	[Import("libpulse.so"), LinkName("pa_context_set_sink_volume_by_name")]
+	[Import(LIB_NAME), LinkName("pa_context_set_sink_volume_by_name")]
 	public static extern pa_operation* ContextSetSinkVolumeByName(pa_context* context, c_char* name, pa_cvolume* volume, function void(pa_context* context, c_int success, void* userdata) cb, void* userdata);
 
 }

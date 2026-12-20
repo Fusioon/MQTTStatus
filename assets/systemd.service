@@ -1,0 +1,36 @@
+[Unit]
+Description=MQTTStatus
+
+# We still need D-Bus to be active before we start so we can connect to it
+Requires=dbus.socket
+After=dbus.socket network.target
+
+[Service]
+# Use Type=simple because we are not registering a D-Bus name.
+# systemd will consider the service "started" as soon as the main process executes.
+Type=simple
+
+ExecStart={0} --service
+WorkingDirectory={1}
+Restart=on-failure
+RestartSec=5
+
+# Security and Permissions
+User=MQTTStatus
+Group=users
+NoNewPrivileges=true
+DynamicUser=true
+
+# --- UNIX Domain Socket Handling ---
+# systemd still creates /run/my-service/ for your application
+# to place its UNIX socket safely without needing root privileges.
+RuntimeDirectory=MQTTStatus
+RuntimeDirectoryMode=0750
+
+# UMask defines default permissions for files created by your application.
+# 0007 means: Owner gets full rights, Group gets full rights, Others get NOTHING.
+# When your app creates 'api.sock', it will be created with srwxrwx--- permissions.
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

@@ -18,6 +18,8 @@ class Program
 		bool debug = false;
 		bool force = false; // Force regeneration of config file
 
+		bool service = false;
+
 		for (let a in args)
 		{
 			switch (a)
@@ -26,12 +28,21 @@ class Program
 			case "--uninstall": opts = .Uninstall;
 			case "--debug": debug = true;
 			case "--force": force = true;
+			case "--service": service = true;
 			}
 
 		}
 
-		if (opts != .None || debug)
+		const bool consoleOutput =
+#if (BF_PLATFORM_LINUX || DEBUG)
+			true;
+#else
+			false;
+#endif
+
+		if ((consoleOutput) || (opts != .None) || (debug))
 		{
+			Log.WithTime = !service;
 			Log.Init(true, debug);
 		}
 
@@ -42,10 +53,14 @@ class Program
 			
 			Path.GetDirectoryPath(exeFilePath, .. scope:: .())
 		};
-		
+
 		String tempPathBuffer = scope .(256);
 		INIT_LOG_FILES:
+		do
 		{
+			if (service)
+				break;
+			
 			String fileNameBuffer = scope .(LOG_FILENAME_TEMPLATE.Length + 8);
 			String prevLogPath = scope .(256);
 
@@ -119,6 +134,7 @@ class Program
 				fs.Flush();
 			});
 		}
+
 		Config cfg = scope .();
 		{
 			tempPathBuffer.Set(exeDirectoryPath);

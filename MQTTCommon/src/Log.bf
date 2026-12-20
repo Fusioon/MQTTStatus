@@ -82,6 +82,8 @@ public static class Log
 	public static ELogLevel LogLevel = .Trace;
 	public static ELogLevel LogCallerPathMinLevel = .Error;
 
+	public static bool WithTime = true;
+
 	internal static void Init()
 	{
 		// This doesn't handle Runtime.FatalError :(
@@ -176,7 +178,9 @@ public static class Log
 
 		let time = DateTime.Now;
 
-		let formattedtime = scope $"[{time.Hour:00}:{time.Minute:00}:{time.Second:00}:{time.Millisecond:000}]";
+		StringView formattedtime;
+
+		formattedtime =  WithTime ? scope:: $"[{time.Hour:00}:{time.Minute:00}:{time.Second:00}:{time.Millisecond:000}]" : "";
 		let levelPrefix = level.Prefix;
 
 		// If this is ever changed also change the prefix calculation formula to get only the message without any additional garbage (time, level...)

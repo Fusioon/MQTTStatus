@@ -19,6 +19,7 @@ class Client_IPCCommands
 class Server_IPCCommands
 {
 	public const String AUDIO_VOLUME_CHANGED = "audio_volume_changed";
+	public const String MONITOR_STATE_CHANGED = "monitor_state";
 }
 
 class IPCHelper
@@ -134,6 +135,7 @@ enum eClientCommand
 enum eServerCommand
 {
 	case AudioVolumeChanged(uint32 volume);
+	case MonitorState(bool on);
 
 	public static Result<Self> TryParseFromMessage(StringView message)
 	{
@@ -152,6 +154,17 @@ enum eServerCommand
 					return Self.AudioVolumeChanged(val);
 				}
 			}
+		case Server_IPCCommands.MONITOR_STATE_CHANGED:
+			{
+				if (args.Equals(bool.TrueString, true))
+				{
+					return Self.MonitorState(true);
+				}
+				if (args.Equals(bool.FalseString, true))
+				{
+					return Self.MonitorState(false);
+				}
+			}
 		}
 		return .Err;
 	}
@@ -162,7 +175,12 @@ enum eServerCommand
 		{
 		case .AudioVolumeChanged(let volume):
 			{
-				buffer.AppendF($"{Client_IPCCommands.AUDIO_SET_VOLUME}|{volume}");
+				buffer.AppendF($"{Server_IPCCommands.AUDIO_VOLUME_CHANGED}|{volume}");
+			}
+		case .MonitorState(let on):
+			{
+				String strVal = on ? "true" : "false";
+				buffer.AppendF($"{Server_IPCCommands.MONITOR_STATE_CHANGED}|{strVal}");
 			}
 		}
 		buffer.Append(Client_IPCCommands.COMMAND_SEPARATOR);

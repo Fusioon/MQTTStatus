@@ -1,7 +1,11 @@
+"use strict";
+
 const initScreenEvents = ((() => {
     
     const connectedScreens = {};
     let connectedScreenCount = 0;
+
+    let hasPowerEvents = false;
 
     return () => {
 
@@ -16,13 +20,22 @@ const initScreenEvents = ((() => {
 
             connectedScreens[output.name] = true;
 
-            output.aboutToTurnOff.connect(function() {
-                callDBus("org.kde.kwin.ScreenPower", "/ScreenPower", "org.kde.kwin.ScreenPower", "aboutToTurnOff", output.name);
-            });
+            console.log(output.name);
+            for(var property in output) {
+                console.log(`${property} = ${output[property]}`);
+            }
 
-            output.wakeUp.connect(function() {
-                callDBus("org.kde.kwin.ScreenPower", "/ScreenPower", "org.kde.kwin.ScreenPower", "wakeUp", output.name);
-            });
+            // Does not work after version 6.6
+            if (('wakeup' in output) && ('aboutToTurnOff' in output)) {
+                hasPowerEvents = true;
+                output.wakeUp.connect(function() {
+                    callDBus("org.kde.kwin.ScreenPower", "/ScreenPower", "org.kde.kwin.ScreenPower", "wakeUp", output.name);
+                });
+
+                output.aboutToTurnOff.connect(function() {
+                    callDBus("org.kde.kwin.ScreenPower", "/ScreenPower", "org.kde.kwin.ScreenPower", "aboutToTurnOff", output.name);
+                });
+            }
         });
         
         let prevCount = 0;
@@ -32,8 +45,14 @@ const initScreenEvents = ((() => {
                 delete connectedScreens[k];
             }
         });
+
+        if ((hasPowerEvents == false)) {
+            const event = connectedScreenCount > 0 ? "wakeup" : "aboutToTurnOff";
+            const name = "Generic";
+            callDBus("org.kde.kwin.ScreenPower", "/ScreenPower", "org.kde.kwin.ScreenPower", event, name);
+        }
     };
 })());
 
-initScreenEvents();
 workspace.screensChanged.connect(initScreenEvents);
+initScreenEvents();

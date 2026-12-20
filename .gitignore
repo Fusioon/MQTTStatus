@@ -2,3 +2,6 @@ recovery
 BeefSpace_User.toml
 build
 dist
+*.so*
+*.lib
+*.toml

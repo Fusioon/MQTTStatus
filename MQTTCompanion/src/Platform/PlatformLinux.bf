@@ -63,14 +63,16 @@ class PlatformLinux : PlatformOS
 	}
 #endregion
 
-	volatile bool _running;
-
 	Linux.DBus* _userDbus ~ Linux.SdBusUnref(_);
-	Linux.DBusSlot* _monitorSleepSlot ~ SdBusSlotUnref(_);
-	Linux.DBusSlot* _monitorWakeUp ~ SdBusSlotUnref(_);
 
 	PulseAudio.pa_context* _paContext;
 	PulseAudio.pa_mainloop* _paMainloop;
+
+	append UnixSocket_IpcClient _ipcManager;
+
+	public override IpcClientBase IPCManager => _ipcManager;
+
+	String _ipcPath;
 
 	public ~this()
 	{
@@ -80,35 +82,47 @@ class PlatformLinux : PlatformOS
 			PulseAudio.ContextUnref(_paContext);
 			PulseAudio.MainLoopFree(_paMainloop);
 		}
+
+		if (MonitorDPMS.IsAvailable)
+		{
+			MonitorDPMS.Shutdown();
+		}
 	}
 
 
 	public override Result<bool, bool> HandleArg(StringView current, ref Span<String> args)
 	{
+		switch (current)
+		{
+			case "--ipc-path":
+			{
+				if (args.Length > 0)
+				{
+					_ipcPath = args[0];
+					args = args.Slice(1);
+					return .Ok(false);
+				}
+				return .Err(true);
+			}
+		}
 		return .Err(false);
 	}
 
 	public override Result<void> Install()
 	{
 		Try!(EnableAutostart());
-
-#if WITH_KDE
-		Try!(kwinInstaller.Install());
-#endif // WITH_KDE
-
+		
 		return .Ok;
 	}
 
 	public override Result<void> Uninstall()
 	{
-#if WITH_KDE
-		kwinInstaller.Uninstall().IgnoreError();
-#endif // WITH_KDE
-
-		DisableAutostart();
+		DisableAutostart().IgnoreError();
 
 		return .Ok;
 	}
+
+	
 
 	public override Result<void> Init()
 	{
@@ -119,13 +133,12 @@ class PlatformLinux : PlatformOS
 		if (s_instance == null)
 		{
 			s_instance = this;
-			_running = true;
 
 			if (sigaction(.SIGTERM, &sigaction_t{
 				sa_flags = 0,
 				sa_sigaction = null,
 				sa_handler = (signum) => {
-					s_instance._running = false;
+					s_instance.Shutdown();
 				}
 			}, null) != 0)
 			{
@@ -146,40 +159,6 @@ class PlatformLinux : PlatformOS
 			return .Err;
 		}
 
-		
-#if WITH_KDE
-
-		if (SdBusRequestName(_userDbus, "org.kde.kwin.ScreenPower", 0) < 0)
-			Log.Error("Failed to acquire service 'org.kde.kwin.ScreenPower' name");
-
-		// org.kde.kwin.ScreenPower
-		if (SdBusAddMatch(_userDbus, 
-			&_monitorSleepSlot, 
-			"type='method_call',interface='org.kde.kwin.ScreenPower',member='aboutToTurnOff'",
-			(m, userdata, err) => {
-				let _this = (Self)Internal.UnsafeCastToObject(userdata);
-				//_this.SendEvent(.MonitorPower(false));
-				return 0;
-			}, Internal.UnsafeCastToPtr(this)) < 0) 
-			{
-				Log.Error("Failed to add handler for Monitor sleep");
-			}
-
-
-
-		if (SdBusAddMatch(_userDbus, 
-			&_monitorWakeUp, 
-			"type='method_call',interface='org.kde.kwin.ScreenPower',member='wakeUp'",
-			(m, userdata, err) => {
-				let _this = (Self)Internal.UnsafeCastToObject(userdata);
-				//_this.SendEvent(.MonitorPower(true));
-				return 0;
-			}, Internal.UnsafeCastToPtr(this)) < 0) 
-			{
-				Log.Error("Failed to add handler for Monitor wakeup");
-			}
-
-#endif
 		if (PulseAudio.IsAvailable)
 		{
 			_paMainloop = PulseAudio.MainLoopNew();
@@ -213,6 +192,21 @@ class PlatformLinux : PlatformOS
 			Log.Warning("PulseAudio not available, volume controls won't work");
 		}
 
+		if (_ipcManager.Init(_ipcPath) case .Err)
+		{
+			Log.Error("Failed to init IPC manager");
+			return .Err;
+		}
+
+		if (MonitorDPMS.IsAvailable)
+		{
+			MonitorDPMS.sOnMonitorPowerChange.Add(new (on) => {
+				SendServerCommand(.MonitorState(on)).IgnoreError();
+			});
+
+			MonitorDPMS.Init().IgnoreError();
+		}
+		
 		return .Ok;
 	}
 
@@ -222,8 +216,7 @@ class PlatformLinux : PlatformOS
 			return;
 
 		readonly double volume = i.mute == 0 ? (PulseAudio.CVolumeAvg(&i.volume) * 100.0 / PulseAudio.VOLUME_NORM) : 0;
-		// this.HandleServerCommand(.AudioVolumeChanged((uint32)Math.Round(volume)));
-
+		SendServerCommand(.AudioVolumeChanged((.)Math.Round(volume))).IgnoreError();
 	}
 
 	static void s_SinkInfoCB(PulseAudio.pa_context context, PulseAudio.pa_sink_info* i, c_int eol, void* userdata)
@@ -235,40 +228,39 @@ class PlatformLinux : PlatformOS
 		_this.SinkInfoCallback(context, i, eol);
 	}
 
-	public override int Run()
+	public override void Update()
 	{
+		int32 r;
+		while ((r = Linux.SdBusProcess(_userDbus, null)) > 0) 
+		{ }
+		if (r < 0)
+			Log.Error(scope $"DBus user process failed ({r})");
+
+		Linux.SdBusWait(_userDbus, 500);
 		
-		while (_running)
+		if (PulseAudio.IsAvailable)
 		{
-			Linux.SdBusWait(_userDbus, 1000);
-
-			int32 r;
-			while ((r = Linux.SdBusProcess(_userDbus, null)) > 0) 
-			{ }
-
-			if (r < 0)
-				Log.Error(scope $"DBus user process failed ({r})");
-
-			if (PulseAudio.IsAvailable)
+			while (PulseAudio.MainLoopIterate(_paMainloop, 0, ?) > 0)
 			{
-				PulseAudio.MainLoopIterate(_paMainloop, 0, ?);
+				NOP!();
 			}
 		}
 
-		return 0;
+		if (MonitorDPMS.IsAvailable)
+			MonitorDPMS.Update(.FromMilliseconds(200));
 	}
 
-	Result<void> MonitorPowerSave()
+	public override Result<void> MonitorPowerSave()
 	{
 		return SdBusCallArgs(_userDbus, "org.kde.kglobalaccel", "/component/org_kde_powerdevil", "org.kde.kglobalaccel.Component", "invokeShortcut", null, "s", "Turn Off Screen".CStr());
 	}
 
-	Result<void> LockWorkstation()
+	public override Result<void> LockWorkstation()
 	{
 		return SdBusCall(_userDbus, "org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver", "Lock", null);
 	}
 
-	Result<void> ToggleAudioMute()
+	public override Result<void> ToggleAudioMute()
 	{
 		return SdBusCallArgs(_userDbus, "org.kde.kglobalaccel", "/component/kmix", "org.kde.kglobalaccel.Component", "invokeShortcut", null, "s", "mute".CStr());
 	}
@@ -351,14 +343,7 @@ class PlatformLinux : PlatformOS
 		});
 	}
 
-	enum eMediaControl
-	{
-		Pause,
-		Next,
-		Prev
-	}
-
-	Result<void> MediaControl(eMediaControl control)
+	public override Result<void> MediaControl(eMediaControl control)
 	{
 		let methodName = (String){
 			String tmp;
@@ -388,7 +373,7 @@ class PlatformLinux : PlatformOS
 		});
 	}
 
-	Result<void> SendNotification(StringView title, StringView text)
+	public override Result<void> SendNotification(StringView title, StringView text)
 	{
 		const String APP = Compiler.ProjectName;
 
@@ -397,7 +382,7 @@ class PlatformLinux : PlatformOS
 		);
 	}
 
-	Result<void> SetAudioVolume(uint32 value)
+	public override Result<void> SetAudioVolume(uint32 value)
 	{
 		if (!PulseAudio.IsAvailable || _paContext == null)
 			return .Err;
@@ -412,34 +397,6 @@ class PlatformLinux : PlatformOS
 		PulseAudio.OperationUnref(op);
 
 		return .Ok;
-	}
-
-	public override Result<void> HandleClientCommand(eClientCommand cmd)
-	{
-		switch (cmd)
-		{
-			case .MonitorPowersave:
-				return MonitorPowerSave();
-			case .LockWorkstation:
-				return LockWorkstation();
-			case .MediaStop:
-				return MediaControl(.Pause);
-			case .MediaNext:
-				return MediaControl(.Next);
-			case .MediaPrev:
-				return MediaControl(.Prev);
-			case .AudioMute:
-				return ToggleAudioMute();
-			case .AudioSetVolume(let volume):
-				return SetAudioVolume(volume);
-			case .Notification(let title, let text):
-				return SendNotification(title, text);
-			case .QuitCompanion:
-			{
-				_running = false;
-				return .Ok;
-			}
-		}
 	}
 }
 
