@@ -44,6 +44,22 @@ The service runs and publishes state without the companion, but the session feat
 
 Linux monitor detection does not support GNOME or X11 sessions.
 
+### Keyboard backlight (Linux, Keychron K4 HE)
+
+When the monitors turn off, the companion switches off the RGB backlight of a connected **Keychron K4 HE**. When the monitors come back on, it restores the previous brightness.
+- The driver uses the keyboard's VIA raw HID interface. It works over USB and through the Keychron Link 2.4 GHz receiver.
+- Nothing is saved to the keyboard. If the companion exits while the backlight is off, it switches the backlight back on first.
+- If you turn the backlight on yourself while the monitors are off, the companion leaves it on.
+
+Your user needs read/write access to the keyboard's `hidraw` device. Add a udev rule, for example `/etc/udev/rules.d/99-keychron.rules`:
+
+```
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", ATTRS{idProduct}=="0e40", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", ATTRS{idProduct}=="d030", MODE="0660", TAG+="uaccess"
+```
+
+Then run `sudo udevadm control --reload && sudo udevadm trigger` and replug the keyboard.
+
 ## Installation
 
 ### Linux

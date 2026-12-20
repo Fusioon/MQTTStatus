@@ -70,12 +70,17 @@ class PlatformLinux : PlatformOS
 
 	append UnixSocket_IpcClient _ipcManager;
 
+	append KeychronK4HE _keychronK4HE;
+
 	public override IpcClientBase IPCManager => _ipcManager;
 
 	String _ipcPath;
 
 	public ~this()
 	{
+		// Don't leave the keyboard dark if we exit while the monitors are off.
+		_keychronK4HE.Restore();
+
 		if (PulseAudio.IsAvailable && _paContext != null)
 		{
 			PulseAudio.ContextDisconnect(_paContext);
@@ -202,6 +207,7 @@ class PlatformLinux : PlatformOS
 		{
 			MonitorDPMS.sOnMonitorPowerChange.Add(new (on) => {
 				SendServerCommand(.MonitorState(on)).IgnoreError();
+				_keychronK4HE.SetBacklight(on);
 			});
 
 			MonitorDPMS.Init().IgnoreError();

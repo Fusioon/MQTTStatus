@@ -36,7 +36,8 @@ MQTTCompanion/
   BeefSpace.toml          Separate workspace: MQTTCompanion + ../MQTTCommon
   src/Program.bf          CLI (--install/--uninstall, platform-specific args)
   src/Platform/PlatformOS.bf    Main loop + eClientCommand dispatch
-  src/Platform/Linux/     MonitorDPMS (Wayland DPMS protocols), KWin script installer, path helpers
+  src/Platform/Linux/     MonitorDPMS (Wayland DPMS protocols), KeychronK4HE (keyboard backlight over VIA raw HID),
+                          KWin script installer, path helpers
   src/Platform/Win32/     COM helpers, AudioManager, ToastNotifier
   assets/                 autostart.desktop, KWin script (kwin.main.js, kwin.metadata.json)
 MQTTCommon/src/
@@ -122,6 +123,11 @@ To add a command:
 - The service uses the **system** bus through sd-bus: logind `PrepareForShutdown` with an inhibitor lock, and `seat0` ActiveSession for login/logout.
 - The companion uses the **user** bus: MPRIS, `org.freedesktop.Notifications`. It also uses PulseAudio for volume and `MonitorDPMS` (KDE `org_kde_kwin_dpms` or wlroots output-power protocol) for monitor on/off.
 - Optional libraries expose `IsAvailable`. Code should degrade gracefully when one is missing, not fail.
+- `KeychronK4HE` turns the keyboard's RGB Matrix brightness to 0 when the monitors turn off and restores it when they come back on. It does this from the `MonitorDPMS.sOnMonitorPowerChange` handler in the companion.
+  - It finds the device by scanning `/sys/class/hidraw` for vendor `3434`, product `0e40` (or `d030`, the Keychron Link receiver), plus a report descriptor that starts with usage page `0xFF60`. It opens the device for each operation.
+  - VIA commands are `0x07` (set) and `0x08` (get), on channel 3 (RGB Matrix), value 1 (brightness).
+  - Never send VIA save (`0x09`). That writes EEPROM.
+  - The firmware's brightness rescaling loses 1 per write. `RestoreBrightness` corrects for that, so don't simplify it to a single write.
 - The KWin script path (`WITH_KDE`) is the older way of detecting monitor power. Its own comments say the output power events stopped working after Plasma 6.6.
 
 ## Beef conventions used here
